@@ -16,7 +16,8 @@ RUN pip install --no-cache-dir \
     numpy \
     pandas \
     aiohttp \
-    flask-cors
+    flask-cors \
+    huey
 
 WORKDIR /app
 COPY start-mlflow.sh /app/start-mlflow.sh

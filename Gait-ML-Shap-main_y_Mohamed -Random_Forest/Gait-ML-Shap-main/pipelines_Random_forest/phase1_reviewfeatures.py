@@ -2,7 +2,9 @@ import os
 import sys
 
 # Add src directory to Python path
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'src'))
+SRC_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+
+sys.path.insert(0, SRC_DIR)
 
 from gaitml import logger
 from gaitml.utils.helpers import read_yaml
@@ -10,9 +12,12 @@ from gaitml.data.get_filtered_dataset import get_filtered_datasets
 
 def main():
     logger.info(">>>>>>>>>> Starting Phase 1: Reviewing Features <<<<<<<<<<")
+    logger.info(f"Using src directory: {SRC_DIR}")
+
 
     # Read config file
     config_path = "configs/config.yaml"
+
     config = read_yaml(config_path)
 
     # Extract paths from config

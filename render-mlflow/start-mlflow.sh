@@ -6,6 +6,7 @@ set -eu
 : "${MLFLOW_ARTIFACT_ROOT:?MLFLOW_ARTIFACT_ROOT is required}"
 : "${MLFLOW_ADMIN_USERNAME:=admin}"
 : "${MLFLOW_ADMIN_PASSWORD:?MLFLOW_ADMIN_PASSWORD is required}"
+: "${MLFLOW_FLASK_SERVER_SECRET_KEY:?MLFLOW_FLASK_SERVER_SECRET_KEY is required}"
 : "${MLFLOW_WORKERS:=1}"
 
 cat > /app/basic_auth.ini <<EOF

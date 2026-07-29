@@ -3,6 +3,7 @@ import os
 
 import mlflow
 from mlflow.exceptions import MlflowException
+from mlflow.tracking import MlflowClient
 import pandas as pd
 import numpy as np
 
@@ -56,6 +57,21 @@ LIGHTGBM_ROOT = Path(
         str(ALL_MODELS_ROOT / "Gait-ML-Shap-main_y_Mohamed -LightGBM" / "Gait-ML-Shap-main"),
     )
 )
+
+FT_TRANSFORMER_ROOT = Path(
+    os.getenv(
+        "FT_TRANSFORMER_ROOT",
+        str(ALL_MODELS_ROOT / "Gait-ML-Shap-main_y_Mohamed -FT-Transformer" / "Gait-ML-Shap-main"),
+    )
+)
+
+LSTM_GRU_ROOT = Path(
+    os.getenv(
+        "LSTM_GRU_ROOT",
+        str(ALL_MODELS_ROOT / "Gait-ML-Shap-main_y_Mohamed -LSTM_GRU" / "Gait-ML-Shap-main"),
+    )
+)
+
 MLFLOW_DB = Path(os.getenv("MLFLOW_DB", str(SVM_ROOT / "mlflow.db")))
 
 DATASET_PREFIX = "flatfoot_control_older_2024"
@@ -71,19 +87,28 @@ def p(root, relative_path):
 # 2) MLFLOW SETUP
 # ============================================================
 
+BACKEND_STORE_URI = os.getenv("MLFLOW_BACKEND_STORE_URI")
 REMOTE_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI")
 LOCAL_TRACKING_URI = f"sqlite:///{MLFLOW_DB.as_posix()}"
 
-IS_REMOTE_TRACKING = bool(REMOTE_TRACKING_URI)
+IS_REMOTE_TRACKING = bool(BACKEND_STORE_URI or REMOTE_TRACKING_URI)
 
-DEFAULT_LOG_ARTIFACTS = "false" if IS_REMOTE_TRACKING else "true"
+DEFAULT_LOG_ARTIFACTS = "true"
 LOG_ARTIFACTS = os.getenv("LOG_MLFLOW_ARTIFACTS", DEFAULT_LOG_ARTIFACTS).lower() == "true"
 LOG_RAW_DATA = os.getenv("LOG_MLFLOW_RAW_DATA", "false").lower() == "true"
+LOG_SCALAR_METRICS = os.getenv("LOG_MLFLOW_SCALAR_METRICS", "true").lower() == "true"
 
-EXPERIMENT_NAME = os.getenv("MLFLOW_EXPERIMENT_NAME", "Flatfoot")
+EXPERIMENT_NAME = os.getenv("MLFLOW_EXPERIMENT_NAME", "Flatfoot_S3")
+MLFLOW_ARTIFACT_ROOT = os.getenv("MLFLOW_ARTIFACT_ROOT")
 
 
-def set_experiment_safely(base_experiment_name):
+def set_experiment_safely(base_experiment_name, artifact_root=None):
+    client = MlflowClient()
+    existing_experiment = client.get_experiment_by_name(base_experiment_name)
+
+    if existing_experiment is None and artifact_root:
+        client.create_experiment(base_experiment_name, artifact_location=artifact_root)
+
     try:
         mlflow.set_experiment(base_experiment_name)
         return base_experiment_name
@@ -101,6 +126,9 @@ def set_experiment_safely(base_experiment_name):
             new_name = f"{base_experiment_name}_v{version}"
 
             try:
+                if MlflowClient().get_experiment_by_name(new_name) is None and artifact_root:
+                    MlflowClient().create_experiment(new_name, artifact_location=artifact_root)
+
                 mlflow.set_experiment(new_name)
                 print(f"[MLflow] Using experiment name: {new_name}")
                 return new_name
@@ -119,21 +147,23 @@ def set_experiment_safely(base_experiment_name):
 
 
 def configure_mlflow():
-    tracking_uri = REMOTE_TRACKING_URI if IS_REMOTE_TRACKING else LOCAL_TRACKING_URI
+    tracking_uri = BACKEND_STORE_URI or REMOTE_TRACKING_URI or LOCAL_TRACKING_URI
 
     mlflow.set_tracking_uri(tracking_uri)
-    active_experiment_name = set_experiment_safely(EXPERIMENT_NAME)
+    active_experiment_name = set_experiment_safely(EXPERIMENT_NAME, MLFLOW_ARTIFACT_ROOT)
 
     print("\n================ MLflow Configuration ================")
     print(f"Tracking URI        : {mlflow.get_tracking_uri()}")
+    print(f"Backend store URI   : {BACKEND_STORE_URI or 'not set'}")
     print(f"Experiment name     : {active_experiment_name}")
     print(f"Remote tracking     : {IS_REMOTE_TRACKING}")
     print(f"Log artifacts       : {LOG_ARTIFACTS}")
+    print(f"Artifact root       : {MLFLOW_ARTIFACT_ROOT or 'MLflow default/local'}")
     print(f"Log raw/train/test  : {LOG_RAW_DATA}")
+    print(f"Log scalar metrics  : {LOG_SCALAR_METRICS}")
     print("======================================================\n")
 
     return active_experiment_name
-
 
 # ============================================================
 # 3) HELPERS
@@ -633,6 +663,7 @@ def build_standard_model_files(root, model_key, model_file_label, shap_folder_na
                 p(root, f"output-flatfoot/{DATASET_PREFIX}_SHAP_data_{model_file_label}.xlsx"),
                 p(root, f"output-flatfoot/{DATASET_PREFIX}_SHAP_data.xlsx"),
                 p(root, f"results/{DATASET_PREFIX}_SHAP_data_{model_file_label}.xlsx"),
+                p(root, f"results/{DATASET_PREFIX}_SHAP_data.xlsx"),
             ]),
         },
         "folders": {
@@ -640,8 +671,13 @@ def build_standard_model_files(root, model_key, model_file_label, shap_folder_na
                 p(root, f"output-flatfoot/{shap_folder_name}"),
                 p(root, f"output-flatfoot/{DATASET_PREFIX}_SHAP"),
                 p(root, f"results/{shap_folder_name}"),
+                p(root, f"results/{DATASET_PREFIX}_SHAP"),
             ]),
-            f"{model_key}_checkpoints": p(root, "results/mlp_checkpoints"),
+            f"{model_key}_checkpoints": first_existing_path([
+                p(root, "results/mlp_checkpoints"),
+                p(root, "results/LSTM_GRU_checkpoints"),
+                p(root, "results/checkpoints"),
+            ]),
         },
     }
 
@@ -686,6 +722,20 @@ lightgbm_config = build_standard_model_files(
     model_key="lightgbm",
     model_file_label="LightGBM",
     shap_folder_name=f"{DATASET_PREFIX}_SHAP_LightGBM",
+)
+
+ft_transformer_config = build_standard_model_files(
+    root=FT_TRANSFORMER_ROOT,
+    model_key="ft_transformer",
+    model_file_label="FTTransformer",
+    shap_folder_name=f"{DATASET_PREFIX}_SHAP_FTTransformer",
+)
+
+lstm_gru_config = build_standard_model_files(
+    root=LSTM_GRU_ROOT,
+    model_key="lstm_gru",
+    model_file_label="LSTM_GRU",
+    shap_folder_name=f"{DATASET_PREFIX}_SHAP_LSTM_GRU",
 )
 
 
@@ -750,48 +800,188 @@ MODEL_CONFIGS = [
         "shap_artifact_folder": "lightgbm_shap_plots",
         "run_name": "Flatfoot_2024_LightGBM_All_Files",
     },
+    {
+        "model_key": "ft_transformer",
+        "model_type": "FTTransformer",
+        "root": FT_TRANSFORMER_ROOT,
+        "files": ft_transformer_config["files"],
+        "folders": ft_transformer_config["folders"],
+        "artifact_folder": "flatfoot_ft_transformer_files",
+        "shap_artifact_folder": "ft_transformer_shap_plots",
+        "run_name": "Flatfoot_2024_FTTransformer_All_Files",
+    },
+    {
+        "model_key": "lstm_gru",
+        "model_type": "LSTM_GRU",
+        "root": LSTM_GRU_ROOT,
+        "files": lstm_gru_config["files"],
+        "folders": lstm_gru_config["folders"],
+        "artifact_folder": "flatfoot_lstm_gru_files",
+        "shap_artifact_folder": "lstm_gru_shap_plots",
+        "run_name": "Flatfoot_2024_LSTM_GRU_All_Files",
+    },
 ]
 
 
+def log_text_artifact(text, output_file, artifact_folder):
+    output_file = Path(output_file)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    output_file.write_text(text, encoding="utf-8")
+    mlflow.log_artifact(str(output_file), artifact_path=artifact_folder)
+    print(f"Logged manifest: {artifact_folder}/{output_file.name}")
+
+
+def log_file_key(files, file_key, artifact_folder):
+    if file_key not in files:
+        return 0
+
+    path = Path(files[file_key])
+
+    if not path.exists():
+        print(f"Skipped missing file: {path}")
+        return 0
+
+    if not LOG_ARTIFACTS:
+        print(f"Artifact logging disabled. Skipping file: {path}")
+        return 0
+
+    if IS_REMOTE_TRACKING and not LOG_RAW_DATA and is_private_or_raw_artifact(file_key, path):
+        print(f"Skipped private/raw artifact for remote tracking: {path}")
+        return 0
+
+    mlflow.log_artifact(str(path), artifact_path=artifact_folder)
+    print(f"Logged file: {path}")
+    return 1
+
+
+def log_phase_artifacts(model_key, files, folders, output_dir):
+    phase_map = [
+        (
+            "step_00_inputs_and_config",
+            "Inputs, model config, feature-name workbook, and correlation-reference workbook. Raw files stay skipped on remote runs unless LOG_MLFLOW_RAW_DATA=true.",
+            ["config_current", f"{model_key}_raw_file", "feature_names_file"],
+            [],
+        ),
+        (
+            "step_01_review_features",
+            "Step 1 output after reviewing/keeping joint-angle and temporal-spatial features.",
+            [f"{model_key}_phase1_JA_TS"],
+            [],
+        ),
+        (
+            "step_02_remove_correlated_features",
+            "Step 2 output after removing highly correlated or non-helpful features.",
+            ["highly_correlated_features", f"{model_key}_phase2_NH_correlated"],
+            [],
+        ),
+        (
+            "step_03_train_test_split",
+            "Step 3 train/test split files.",
+            [f"{model_key}_train_file", f"{model_key}_test_file"],
+            [],
+        ),
+        (
+            "step_04_sfs_feature_selection",
+            "Step 4 sequential feature selection results.",
+            [f"{model_key}_sfs_results"],
+            [],
+        ),
+        (
+            "step_05_model_combinations",
+            "Step 5 model-combination and hyperparameter search results.",
+            [f"{model_key}_step2_results"],
+            [],
+        ),
+        (
+            "step_06_scores_and_top3",
+            "Step 6 full scores and Top 3 model-candidate outputs.",
+            [f"{model_key}_scores", f"{model_key}_scores_top3"],
+            [],
+        ),
+        (
+            "step_07_final_shap",
+            "Final SHAP values, feature-importance tables, and SHAP plots.",
+            [f"{model_key}_shap_excel"],
+            [f"{model_key}_shap_plots"],
+        ),
+        (
+            "step_08_model_checkpoints_optional",
+            "Optional saved model checkpoints when a model family produces them.",
+            [],
+            [f"{model_key}_checkpoints"],
+        ),
+    ]
+
+    logged_count = 0
+
+    for phase_folder, phase_description, file_keys, folder_keys in phase_map:
+        artifact_folder = f"{phase_folder}/{model_key}"
+        log_text_artifact(
+            phase_description,
+            Path(output_dir) / model_key / phase_folder / "README.txt",
+            artifact_folder,
+        )
+        logged_count += 1
+
+        for file_key in file_keys:
+            logged_count += log_file_key(files, file_key, artifact_folder)
+
+        for folder_key in folder_keys:
+            if folder_key not in folders:
+                continue
+
+            folder_path = Path(folders[folder_key])
+            extensions = [".png", ".jpg", ".jpeg"] if "shap_plots" in folder_key else [".pt", ".pth", ".pkl", ".joblib", ".json", ".txt", ".png"]
+
+            if folder_path.exists():
+                log_folder_files(
+                    folder_path=folder_path,
+                    artifact_folder=artifact_folder,
+                    extensions=extensions,
+                )
+            else:
+                log_text_artifact(
+                    f"{phase_description}\nFolder not found: {folder_path}",
+                    Path(output_dir) / model_key / phase_folder / f"{folder_key}_MISSING.txt",
+                    artifact_folder,
+                )
+                logged_count += 1
+
+    return logged_count
 def log_model_run(model_config, active_experiment_name):
     model_key = model_config["model_key"]
     model_type = model_config["model_type"]
     root = model_config["root"]
     files = model_config["files"]
     folders = model_config["folders"]
-    artifact_folder = model_config["artifact_folder"]
-    shap_artifact_folder = model_config["shap_artifact_folder"]
     run_name = model_config["run_name"]
 
     top3_key = f"{model_key}_scores_top3"
     test_key = f"{model_key}_test_file"
-    shap_key = f"{model_key}_shap_plots"
 
     top3 = read_top3_file(files[top3_key])
+    analysis_output_dir = SVM_ROOT / "mlflow_analysis_tables" / DATASET_PREFIX
 
     with mlflow.start_run(run_name=run_name):
         log_common_run_params(model_type, active_experiment_name, root)
 
-        log_top3_metrics(top3, model_prefix=model_key)
+        if LOG_SCALAR_METRICS:
+            log_top3_metrics(top3, model_prefix=model_key)
+        else:
+            print("Scalar metric logging disabled.")
+
         log_test_class_counts(files[test_key], model_prefix=model_key)
 
-        log_individual_files(files, artifact_folder=artifact_folder)
+        logged_count = log_phase_artifacts(
+            model_key=model_key,
+            files=files,
+            folders=folders,
+            output_dir=analysis_output_dir,
+        )
 
-        if shap_key in folders:
-            log_folder_files(
-                folder_path=folders[shap_key],
-                artifact_folder=shap_artifact_folder,
-                extensions=[".png", ".jpg", ".jpeg"],
-            )
-
-        checkpoint_key = f"{model_key}_checkpoints"
-
-        if checkpoint_key in folders:
-            log_folder_files(
-                folder_path=folders[checkpoint_key],
-                artifact_folder=f"{model_key}_checkpoints",
-                extensions=[".pt", ".pth", ".pkl", ".joblib", ".json", ".txt", ".png"],
-            )
+        mlflow.log_metric("logged_artifact_file_count", logged_count)
+        print(f"Run artifact URI: {mlflow.active_run().info.artifact_uri}")
+        print(f"Logged artifact files/manifests for {model_key}: {logged_count}")
 
     print(f"Done. {DATASET_NAME} {model_type} run logged successfully.")
 

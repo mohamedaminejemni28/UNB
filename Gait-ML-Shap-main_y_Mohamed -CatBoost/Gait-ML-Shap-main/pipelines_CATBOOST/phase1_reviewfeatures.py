@@ -1,19 +1,27 @@
+import os
+import sys
+
+# Add src directory to Python path FIRST
+SRC_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, SRC_DIR)
+
 from gaitml import logger
+from gaitml.utils.helpers import read_yaml
 from gaitml.data.get_filtered_dataset import get_filtered_datasets
-from pipeline_common import load_config, project_path
 
 
 def main():
     logger.info(">>>>>>>>>> Starting Phase 1: Reviewing Features <<<<<<<<<<")
+    logger.info(f"Using src directory: {SRC_DIR}")
 
-    config, config_path = load_config()
-    logger.info(f"Using config: {config_path}")
+    config_path = "configs/config_young_old_2024.yaml"
+    config = read_yaml(config_path)
 
-    feature_names_file = project_path(config["data"]["feature_names_file"])
-    variant_file = project_path(config["data"]["variant_file"])
-    invariant_file = project_path(config["data"]["invariant_file"])
-    variant_output = project_path(config["data"]["variant_output"])
-    invariant_output = project_path(config["data"]["invariant_output"])
+    feature_names_file = config["data"]["feature_names_file"]
+    variant_file = config["data"]["variant_file"]
+    invariant_file = config["data"]["invariant_file"]
+    variant_output = config["data"]["variant_output"]
+    invariant_output = config["data"]["invariant_output"]
 
     get_filtered_datasets(
         feature_names_file,
@@ -31,4 +39,4 @@ if __name__ == "__main__":
         main()
     except Exception as e:
         logger.error(f"An error occurred: {e}")
-        raise
+        raise e
